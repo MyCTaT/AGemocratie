@@ -26,3 +26,6 @@
 @media(max-width:650px){.public-poll-grid{grid-template-columns:1fr}.public-poll{padding:22px}}
 
 .faq-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.result-line{flex-wrap:wrap;gap:12px}.result-line .poll-main{min-width:0;overflow-wrap:anywhere}
+@media(max-width:700px){.poll-count.result-count{display:inline-block;flex-shrink:0}}

@@ -43,7 +43,7 @@
   <section class="card panel">
     <h2>Résultats du sujet clôturé</h2>
     {% for ligne in resultats %}
-    <div class="poll-row"><span class="poll-main"><strong>{{ ligne.intitule }}</strong></span><span class="poll-count">{{ ligne.total }} voix</span></div>
+    <div class="poll-row result-line"><span class="poll-main"><strong>{{ ligne.intitule }}</strong></span><span class="poll-count result-count">{{ ligne.total }} voix</span></div>
     {% endfor %}
   </section>
   {% elif phase == 'ended' %}<section class="card panel"><h2>Résultats protégés</h2><p>Les résultats ne sont pas publiés avant la fin prévue ni lorsque les effectifs permettent de déduire des votes individuels.</p></section>
