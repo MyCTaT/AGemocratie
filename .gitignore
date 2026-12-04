@@ -90,3 +90,6 @@ oauth_credentials*.json
 /CONFIDENTIALITE_ET_RGPD.md
 /NOTICE_RGPD_A_COMPLETER.md
 /rgpd_interne/
+
+/cloudflare/node_modules/
+/OUVRIR_CHAT_AUDITE_LOCAL.bat

@@ -285,6 +285,8 @@ async def _compte(requete):
 async def _auth(requete, *, principal=False):
     compte = await _compte(requete)
     if compte is None:
+        if requete.cookies.get('__Host-moderation-session') and await _auth_moderation['compte'](requete):
+            raise HTTPException(403, detail="Ce compte ne dispose pas de droits administrateur")
         return None, _lien("/admin/login")
     if principal and compte["role"] != "principal":
         raise HTTPException(403, detail="Réservé à l'administrateur principal")
@@ -298,9 +300,14 @@ def _autoriser_gestion(compte, createur_id):
 
 def _rendu(requete, nom, *, compte=None, statut=200, **contexte):
     secret = _secret(requete)
-    token = requete.cookies.get(CSRF, "")
+    moderation = bool(contexte.get('moderator_login') or (compte and compte['role']=='moderateur'))
+    auth_request = _auth_moderation['request'](requete) if moderation else requete
+    cookie_csrf = _auth_moderation['CSRF'] if moderation else CSRF
+    if moderation:
+        secret = _auth_moderation['secret'](requete)
+    token = auth_request.cookies.get(CSRF, "")
     contenu_token = _csrf_contenu(token, secret) if token and len(token) < 512 else None
-    session = _lire_session(requete, secret)
+    session = _lire_session(auth_request, secret)
     identifiant_session = session["i"] if session else 0
     version_session = session["v"] if session else 0
     valide = bool(contenu_token and contenu_token["i"] == identifiant_session
@@ -308,7 +315,8 @@ def _rendu(requete, nom, *, compte=None, statut=200, **contexte):
     if not valide:
         token = _jeton_csrf(secret, compte)
     html = modeles.get_template(nom).render(
-        csrf_token=token, is_admin=compte is not None,
+        csrf_token=token, is_admin=bool(compte and compte["role"] in ("admin", "principal")),
+        is_moderator=bool(compte and compte["role"] in ("moderateur", "principal")),
         is_owner=bool(compte and compte["role"] == "principal"),
         admin_id=int(compte["id"]) if compte else None,
         admin_username=compte["identifiant"] if compte else None,
@@ -316,7 +324,7 @@ def _rendu(requete, nom, *, compte=None, statut=200, **contexte):
     )
     reponse = HTMLResponse(html, status_code=statut)
     if not valide:
-        reponse.set_cookie(CSRF, token, max_age=DUREE_SESSION,
+        reponse.set_cookie(cookie_csrf, token, max_age=DUREE_SESSION,
                            secure=True, httponly=True, samesite="lax", path="/")
     return reponse
 
@@ -1264,6 +1272,12 @@ async def supprimer_compte(requete: Request, id_administrateur: Annotated[int, P
 
 from faq import installer as _installer_faq, purger_questions as _purger_questions_faq
 _installer_faq(app, globals())
+
+
+from comptes_moderation import installer as _installer_comptes_moderation
+_auth_moderation = _installer_comptes_moderation(app, globals())
+from chat_modere import installer as _installer_chat
+_installer_chat(app, globals())
 
 
 @app.get("/admin/")

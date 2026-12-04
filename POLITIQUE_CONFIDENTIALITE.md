@@ -1,6 +1,6 @@
 # Données personnelles — agemocratie.fr
 
-Version du 22 novembre 2026.
+Version du 4 décembre 2026.
 
 ## Responsable et contact
 
@@ -24,7 +24,7 @@ Les données sont pseudonymisées. Les informations de vérification, les codes 
 
 ## Accès et prestataires
 
-Achille Thibon-Soula est seul à disposer des accès administrateur du site et des comptes d’exploitation déclarés.
+L’exploitant gère les accès aux comptes d’exploitation. Les administrateurs autorisés gèrent les AG et les sujets. Les modérateurs disposent uniquement de l’espace de modération des discussions ; le compte principal peut également y accéder.
 
 Cloudflare fournit l’hébergement du site et la base de données D1. Google fournit le service d’envoi des codes de vérification et la messagerie de contact. Ces prestataires peuvent traiter des données dans différents pays.
 
@@ -68,3 +68,16 @@ Vous pouvez adresser une réclamation à la CNIL : https://www.cnil.fr/fr/plaint
 ## Questions envoyées dans la FAQ
 
 Le formulaire transmet uniquement le texte de votre question, sans demander de nom, de code de vote ou d’adresse mail. Les administrateurs peuvent consulter ce texte, le reformuler pour retirer des informations personnelles et publier une question avec sa réponse. Ne transmettez aucune information personnelle ou confidentielle. Les questions non publiées sont supprimées automatiquement après 30 jours ; les réponses publiées restent accessibles jusqu’à leur suppression par un administrateur. Les compteurs techniques de limitation des demandes sont temporaires, comme les autres protections du service. Pour demander la suppression d’un texte, utilisez le contact indiqué dans cette notice.
+
+
+## Discussions par sujet
+
+Participer à une discussion est facultatif. Un message est d’abord visible de son auteur dans son navigateur et de l’équipe de modération. Après validation, son texte et un pseudonyme de la forme « Inconnu + nombre » sont visibles des personnes autorisées à consulter cette discussion. Ne partagez pas de données personnelles sur vous ou sur d’autres personnes, ni votre code d’AG.
+
+Les données conservées pour la discussion sont le texte, le sujet, le pseudonyme, une empreinte technique de session, les dates de réception et de publication, l’état de modération et sa version. Les tables de discussion ne contiennent ni adresse mail, ni code d’AG, ni identifiant de bulletin. Un identifiant d’accès à l’AG intervient, sous empreinte temporaire dans les compteurs anti-abus, pour limiter les envois même après une nouvelle connexion. Ces compteurs ne contiennent pas le texte ou le pseudonyme des messages.
+
+Un cookie technique de discussion conserve un identifiant aléatoire pendant quatre heures après un envoi. Il permet de retrouver les envois de ce navigateur et le même pseudonyme dans un sujet. Les pseudonymes sont tirés indépendamment pour chaque sujet ; un même nombre ne prouve pas qu’il s’agit de la même personne. Ce dispositif est une pseudonymisation et ne garantit pas l’impossibilité de tout rapprochement par l’exploitant technique ou à partir du contenu du message.
+
+Les comptes modérateurs et le principal peuvent consulter les messages en attente, refusés, retirés ou validés. Leur journal commun enregistre la décision, le compte du modérateur, sa date et son motif. Le nom du modérateur et le motif ne sont pas affichés dans la discussion publique. La suppression d’un compte modérateur ne supprime pas le nom d’auteur de ses décisions historiques.
+
+Retirer un message de la discussion le masque aux autres participants sans effacer immédiatement son texte ou son historique de modération. Les discussions, leurs pseudonymes et leurs décisions sont supprimés avec leur AG selon le délai de conservation indiqué ci-dessus. Pour une demande concernant un texte ou l’exercice de vos droits, utilisez le contact indiqué au début de cette notice, sans transmettre de code de vote.

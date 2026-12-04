@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block title %}Discussion — {{ poll.title }}{% endblock %}
+{% block content %}
+<div class="center-narrow inner-page">
+  <a class="back-link" href="/ag/{{ ag.id }}">← Retour aux sujets</a>
+  <div class="eyebrow">Discussion modérée · {{ ag.title }}</div>
+  <h1>{{ poll.title }}<span class="accent">.</span></h1>
+  <p class="subtitle">Les messages sont publiés après validation par un modérateur. Votre pseudonyme n’est ni votre adresse mail ni votre code d’AG. Ne partagez ni information personnelle ni code de vote. <a href="/documents/rgpd.txt">Confidentialité des discussions</a>.</p>
+  <p class="hint">Un pseudonyme représente une session de navigateur, pas une personne vérifiée.</p>
+  <section class="card panel">
+    <h2>Messages validés</h2>
+    {% for message in messages %}<article class="chat-message"><strong>Inconnu {{ message.numero }}</strong><p class="chat-text">{{ message.texte }}</p></article>
+    {% else %}<p class="muted">Aucun message validé pour le moment.</p>{% endfor %}
+    <div class="section-action">{% if page > 1 %}<a href="?page={{ page-1 }}">Messages plus récents</a>{% endif %} {% if next_page %}<a href="?page={{ page+1 }}">Messages précédents</a>{% endif %}</div>
+  </section>
+  {% if can_send %}
+  <section class="card panel">
+    <h2>Participer à la discussion</h2>
+    {% if sent %}<div class="notice" role="status">Message envoyé à la modération. Il n’est pas encore public.</div>{% endif %}
+    {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+    <form method="post" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="message">Votre message (1 000 caractères maximum)</label>
+      <textarea id="message" name="message" rows="4" maxlength="1000" required>{{ message_value }}</textarea>
+      <button class="button button-primary" type="submit">Envoyer à la modération</button>
+    </form>
+  </section>
+  {% else %}<p class="muted">Pour écrire comme participant, accédez à l’AG avec un code de test dans un autre navigateur.</p>{% endif %}
+  {% if personnels %}<section class="card panel"><h2>Mes derniers envois dans ce navigateur</h2><p class="hint">Cette liste personnelle peut contenir des messages qui ne sont pas publics.</p>{% for message in personnels %}<article class="chat-message"><strong>{{ {'attente':'En attente','valide':'Validé','refuse':'Refusé','retire':'Retiré'}[message.etat] }}</strong><p class="chat-text">{{ message.texte }}</p></article>{% endfor %}</section>{% endif %}
+</div>
+{% endblock %}
