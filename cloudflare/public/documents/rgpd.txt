@@ -1,6 +1,6 @@
 # Données personnelles — agemocratie.fr
 
-Version du 22 novembre 2026.
+Version du 5 décembre 2026.
 
 ## Responsable et contact
 
@@ -68,3 +68,9 @@ Vous pouvez adresser une réclamation à la CNIL : https://www.cnil.fr/fr/plaint
 ## Questions envoyées dans la FAQ
 
 Le formulaire transmet uniquement le texte de votre question, sans demander de nom, de code de vote ou d’adresse mail. Les administrateurs peuvent consulter ce texte, le reformuler pour retirer des informations personnelles et publier une question avec sa réponse. Ne transmettez aucune information personnelle ou confidentielle. Les questions non publiées sont supprimées automatiquement après 30 jours ; les réponses publiées restent accessibles jusqu’à leur suppression par un administrateur. Les compteurs techniques de limitation des demandes sont temporaires, comme les autres protections du service. Pour demander la suppression d’un texte, utilisez le contact indiqué dans cette notice.
+
+
+## Code source
+
+Le code source du site est accessible sur GitHub :
+https://github.com/MyCTaT/AGemocratie
