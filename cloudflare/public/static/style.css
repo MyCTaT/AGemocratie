@@ -29,7 +29,3 @@
 
 .result-line{flex-wrap:wrap;gap:12px}.result-line .poll-main{min-width:0;overflow-wrap:anywhere}
 @media(max-width:700px){.poll-count.result-count{display:inline-block;flex-shrink:0}}
-
-.chat-text{white-space:pre-wrap;overflow-wrap:anywhere}.chat-message{padding:1rem 0;border-bottom:1px solid var(--stroke)}.chat-message:last-child{border-bottom:0}.discussion-link{margin:.3rem 0 1rem}
-
-@media(max-width:700px){.site-header{height:auto;min-height:80px;flex-wrap:wrap;padding:18px 0}.nav{width:100%;flex-wrap:wrap;row-gap:10px}}

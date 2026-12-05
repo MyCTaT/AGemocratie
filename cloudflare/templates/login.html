@@ -1,22 +1,21 @@
 {% extends 'base.html' %}
-{% block title %}{% if moderator_login %}Connexion modérateur{% else %}Connexion administrateur{% endif %}{% endblock %}
+{% block title %}Connexion administrateur{% endblock %}
 {% block content %}
 <div class="center-narrow hero compact-hero">
   <div class="eyebrow">Espace privé</div>
-  <h1>{% if moderator_login %}Modération{% else %}Administration{% endif %}<span class="accent">.</span></h1>
-  <p class="subtitle">{% if moderator_login %}Cet espace est réservé aux modérateurs des discussions.{% else %}Chaque administrateur se connecte avec son propre compte.{% endif %}</p>
+  <h1>Administration<span class="accent">.</span></h1>
+  <p class="subtitle">Chaque administrateur se connecte avec son propre compte.</p>
 </div>
 <section class="center-narrow card access-card">
   <h2>Connexion</h2>
   {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
-  <form action="{% if moderator_login %}/moderation/login{% else %}/admin/login{% endif %}" method="post" class="form-stack">
+  <form action="/admin/login" method="post" class="form-stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="username">{% if moderator_login %}Identifiant modérateur{% else %}Identifiant administrateur{% endif %}</label>
+    <label for="username">Identifiant administrateur</label>
     <input type="text" id="username" name="username" autocomplete="username" required autofocus>
     <label for="password">Mot de passe</label>
     <input type="password" id="password" name="password" autocomplete="current-password" required>
     <button type="submit" class="button button-primary full">Se connecter →</button>
   </form>
-  <p class="hint">{% if moderator_login %}<a href="/admin/login">Connexion administrateur</a>{% else %}<a href="/moderation/login">Connexion modérateur</a>{% endif %}</p>
 </section>
 {% endblock %}

@@ -7,7 +7,7 @@
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <title>{% block title %}Vote par code{% endblock %} · AGemocratie</title>
 
-  <link rel="stylesheet" href="/static/style.css?v=chat-20261204">
+  <link rel="stylesheet" href="/static/style.css?v=mobile-results-20261130">
 </head>
 <body>
   <div class="site-shell">
@@ -16,13 +16,11 @@
       <nav class="nav" aria-label="Navigation principale">
         <a href="/">Participer</a>
         <a href="/faq">FAQ</a>
-        {% if not is_moderator or is_owner %}<a href="/admin">Administration</a>{% endif %}
-        {% if is_moderator %}<a href="/moderation">Modération</a>{% elif not is_admin %}<a href="/moderation/login">Modération</a>{% endif %}
-        {% if is_owner %}<a href="/admin/users">Comptes admin</a><a href="/admin/moderators">Comptes modérateurs</a>{% endif %}
+        <a href="/admin">Administration</a>
+        {% if is_owner %}<a href="/admin/users">Comptes admin</a>{% endif %}
         {% if is_admin %}
         <a href="/admin/faq">Questions reçues</a>
-        {% endif %}
-        {% if is_admin or is_moderator %}<form action="{% if is_moderator and not is_owner %}/moderation/logout{% else %}/admin/logout{% endif %}" method="post" class="nav-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="logout">Déconnexion</button></form>
+        <form action="/admin/logout" method="post" class="nav-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="logout">Déconnexion</button></form>
         {% endif %}
       </nav>
     </header>

@@ -23,7 +23,6 @@
 <small>{% if poll.deja_vote %}✓ Déjà voté{% elif poll.phase == 'open' %}Vote ouvert{% elif poll.phase == 'upcoming' %}À venir{% elif poll.phase == 'invalid' %}Dates à vérifier{% else %}Terminé{% endif %}</small>{% if poll.ends_at %}<small>Fin prévue : {{ poll.ends_at|local_date }} (heure de Paris)</small>{% endif %}</span>
 <span class="arrow">→</span>
 </a>
-<a class="button button-secondary discussion-link" href="/ag/{{ ag.id }}/discussion/{{ poll.id }}">Discussion modérée</a>
 {% endfor %}
 </div>
 {% else %}<p class="muted">Il n'y a pas encore de sujets dans cette AG.</p>{% endif %}
