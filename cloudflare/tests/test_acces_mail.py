@@ -258,6 +258,33 @@ class MailTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 asyncio.run(original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='123456789012'))
         self.assertEqual(len(captured),1)
+    def test_request_bindings_override_cached_global_provider(self):
+        from starlette.requests import Request
+        request=Request({'type':'http','env':self.env});calls=[]
+        core=dict(vars(self.worker))
+        core['cloudflare_env']=types.SimpleNamespace(AG_MAIL_PROVIDER='gmail',AG_MAIL_URL='https://script.google.com/macros/s/old/exec')
+        async def capture(url,**options):
+            calls.append(url)
+            return types.SimpleNamespace(status=201)
+        with patch.object(self.mail,'fetch',capture):
+            asyncio.run(self.sender_patch.temp_original(core,request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+        self.assertEqual(calls,['https://api.brevo.com/v3/smtp/email'])
+
+    def test_brevo_error_logs_do_not_contain_recipient_otp_or_key(self):
+        from starlette.requests import Request
+        request=Request({'type':'http','env':self.env})
+        class Reply:
+            status=403
+            async def json(self):return {'code':'permission_denied','message':'test@etu.sorbonne-universite.fr 012345 '+self_key}
+        self_key=self.env.BREVO_API_KEY
+        async def failure(*args,**kwargs):return Reply()
+        with patch.object(self.mail,'fetch',failure),self.assertLogs('agemocratie.mail',level='WARNING') as logs:
+            with self.assertRaises(RuntimeError):
+                asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+        text=' '.join(logs.output)
+        self.assertIn('http=403 code=permission_denied',text)
+        for value in ('test@etu.sorbonne-universite.fr','012345',self_key):self.assertNotIn(value,text)
+
     def test_brevo_failure_never_falls_back_to_gmail(self):
         from starlette.requests import Request
         request=Request({'type':'http','env':self.env});calls=[]

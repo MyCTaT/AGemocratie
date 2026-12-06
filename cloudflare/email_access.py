@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 import time
@@ -15,6 +16,7 @@ from brevo_mail import ENDPOINT as BREVO_ENDPOINT, KEYS as BREVO_KEYS, payload a
 
 AgId = Annotated[int, PathParam(ge=1, le=9_007_199_254_740_991)]
 EMAIL_PATTERN = r"[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(etu\.sorbonne-universite\.fr|sorbonne-universite\.fr)"
+logger = logging.getLogger('agemocratie.mail')
 
 
 def adresse_universitaire(value):
@@ -25,12 +27,13 @@ def adresse_universitaire(value):
 
 
 def _binding(core, request, name):
-    for env in (core['cloudflare_env'], request.scope.get('env')):
+    for env in (request.scope.get('env'), core['cloudflare_env']):
         value = getattr(env, name, None) if env is not None else None
         if hasattr(value, 'to_py'):
             value = value.to_py()
         if isinstance(value, str) and value:
             return value
+    logger.warning('mail_binding_missing:%s', name)
     raise RuntimeError('Configuration mail manquante')
 
 
@@ -63,7 +66,17 @@ async def envoyer_verification(core, request, *, to, otp):
             headers={'content-type':'application/json','accept':'application/json','api-key':settings['BREVO_API_KEY']},
             body=json.dumps(body,ensure_ascii=False,separators=(',',':')))
 
-        if response.status!=201:raise RuntimeError('Envoi Brevo indisponible')
+        if response.status!=201:
+            code='unknown'
+            try:
+                data=await response.json()
+                if hasattr(data,'to_py'):data=data.to_py()
+                candidate=dict(data).get('code')
+                if candidate in {'invalid_parameter','missing_parameter','unauthorized','account_not_found','permission_denied','not_enough_credits','duplicate_parameter','method_not_allowed','out_of_range'}:code=candidate
+            except Exception:
+                pass
+            logger.warning('brevo_send_failed:http=%s code=%s',response.status,code)
+            raise RuntimeError('Envoi Brevo indisponible')
     await asyncio.wait_for(send(), timeout=25)
 
 
@@ -142,7 +155,8 @@ def installer(app, core):
             ])
             try:
                 await envoyer_verification(core, request, to=email, otp=otp)
-            except Exception:
+            except Exception as error:
+                logger.warning('mail_send_failed:%s',type(error).__name__)
                 await db.prepare('DELETE FROM ag_mail_verifications WHERE token_hash=?').bind(hashed_token).run()
                 raise HTTPException(503, "Le mail n'a pas pu être envoyé. Réessayez dans un instant.") from None
         except HTTPException as error:
