@@ -12,10 +12,18 @@
       "APP_SECRET_KEY",
       "AG_CODE_KEY",
       "AG_MAIL_URL",
-      "AG_MAIL_SECRET"
+      "AG_MAIL_SECRET",
+      "AG_MAIL_BACKUP_URL",
+      "AG_MAIL_BACKUP_SECRET",
+      "BREVO_API_KEY",
+      "BREVO_SENDER_EMAIL",
+      "BREVO_PRIVACY_CONFIRMED"
     ]
   },
-  "vars": {"AG_MAIL_PROVIDER": "brevo"},
+  "vars": {
+    "AG_MAIL_PROVIDER": "brevo",
+    "AG_MAIL_FALLBACK_PROVIDERS": "gmail_backup"
+  },
   "d1_databases": [
     {
       "binding": "DB",

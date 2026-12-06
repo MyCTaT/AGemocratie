@@ -84,6 +84,8 @@ class MailTests(unittest.TestCase):
         self.env=types.SimpleNamespace(DB=self.db,APP_SECRET_KEY=secrets.token_urlsafe(48),AG_CODE_KEY=secrets.token_urlsafe(48),LEGACY_AG_CODE_KEY=secrets.token_urlsafe(48),AG_MAIL_URL='https://script.google.com/macros/s/test/exec',AG_MAIL_SECRET=secrets.token_urlsafe(48),ADMIN_TOTP_SECRETS='{"admin":"JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"}')
         self.env.BREVO_API_KEY=secrets.token_urlsafe(48)
         self.env.AG_MAIL_PROVIDER='brevo'
+        self.env.AG_MAIL_BACKUP_URL='https://script.google.com/macros/s/backup/exec'
+        self.env.AG_MAIL_BACKUP_SECRET=secrets.token_urlsafe(48)
         self.env.BREVO_SENDER_EMAIL='verification@example.org'
         self.env.BREVO_PRIVACY_CONFIRMED='1'
         workers=types.ModuleType('workers');workers.env=self.env
@@ -103,6 +105,18 @@ class MailTests(unittest.TestCase):
     async def inject_env(self,request,next):
         request.scope['env']=self.env
         return await next(request)
+    def with_brevo_credits(self,send):
+        async def fetch(url,**options):
+            if url=='https://api.brevo.com/v3/account':
+                self.assertEqual(options['method'],'GET')
+                self.assertEqual(options['redirect'],'error')
+                self.assertEqual(options['headers']['api-key'],self.env.BREVO_API_KEY)
+                class Account:
+                    status=200
+                    async def json(self):return {'plan':[{'creditsType':'sendLimit','credits':1}]}
+                return Account()
+            return await send(url,**options)
+        return fetch
     def token(self,client=None,ag=1):
         client=client or self.client;r=client.get(f'/ag/{ag}')
         self.assertEqual(r.status_code,200,r.text)
@@ -236,6 +250,7 @@ class MailTests(unittest.TestCase):
         self.assertEqual(self.client.post('/admin/ags/1/delete',data={'csrf_token':t,'confirmation_titre':'AG une'}).status_code,200)
     def test_brevo_sends_only_otp_without_gmail_copy(self):
         from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
         request=Request({'type':'http','env':self.env})
         captured=[]
         async def fake_fetch(url,**options):
@@ -244,7 +259,7 @@ class MailTests(unittest.TestCase):
                 status=201
             return Reply()
         original=self.sender_patch.temp_original
-        with patch.object(self.mail,'fetch',fake_fetch):
+        with patch.object(self.mail,'fetch',self.with_brevo_credits(fake_fetch)):
             asyncio.run(original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
         self.assertEqual(captured[0][0],'https://api.brevo.com/v3/smtp/email')
         self.assertEqual(captured[0][1]['headers']['api-key'],self.env.BREVO_API_KEY)
@@ -254,7 +269,7 @@ class MailTests(unittest.TestCase):
         self.assertEqual(body['to'],[{'email':'test@etu.sorbonne-universite.fr'}])
         self.assertIn('012345',body['textContent'])
         self.assertNotIn(self.env.BREVO_API_KEY,captured[0][1]['body'])
-        with patch.object(self.mail,'fetch',fake_fetch):
+        with patch.object(self.mail,'fetch',self.with_brevo_credits(fake_fetch)):
             with self.assertRaises(ValueError):
                 asyncio.run(original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='123456789012'))
         self.assertEqual(len(captured),1)
@@ -266,7 +281,7 @@ class MailTests(unittest.TestCase):
         async def capture(url,**options):
             calls.append(url)
             return types.SimpleNamespace(status=201)
-        with patch.object(self.mail,'fetch',capture):
+        with patch.object(self.mail,'fetch',self.with_brevo_credits(capture)):
             asyncio.run(self.sender_patch.temp_original(core,request,to='test@etu.sorbonne-universite.fr',otp='012345'))
         self.assertEqual(calls,['https://api.brevo.com/v3/smtp/email'])
 
@@ -278,25 +293,297 @@ class MailTests(unittest.TestCase):
             async def json(self):return {'code':'permission_denied','message':'test@etu.sorbonne-universite.fr 012345 '+self_key}
         self_key=self.env.BREVO_API_KEY
         async def failure(*args,**kwargs):return Reply()
-        with patch.object(self.mail,'fetch',failure),self.assertLogs('agemocratie.mail',level='WARNING') as logs:
+        with patch.object(self.mail,'fetch',self.with_brevo_credits(failure)),self.assertLogs('agemocratie.mail',level='WARNING') as logs:
             with self.assertRaises(RuntimeError):
                 asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
         text=' '.join(logs.output)
         self.assertIn('http=403 code=permission_denied',text)
         for value in ('test@etu.sorbonne-universite.fr','012345',self_key):self.assertNotIn(value,text)
 
-    def test_brevo_failure_never_falls_back_to_gmail(self):
+    def test_brevo_failure_without_configured_fallback_stops(self):
         from starlette.requests import Request
         request=Request({'type':'http','env':self.env});calls=[]
         async def failure(url,**options):
             calls.append(url)
             return types.SimpleNamespace(status=429)
-        with patch.object(self.mail,'fetch',failure):
+        with patch.object(self.mail,'fetch',self.with_brevo_credits(failure)):
             with self.assertRaises(RuntimeError):
                 asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
         self.assertEqual(calls,['https://api.brevo.com/v3/smtp/email'])
+
+    def test_brevo_quota_rejection_uses_gmail_with_same_recipient_and_otp(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        request=Request({'type':'http','env':self.env});calls=[]
+        class Accepted:
+            status=200
+            async def json(self):return {'ok':True}
+        async def send(url,**options):
+            calls.append((url,options))
+            if url=='https://api.brevo.com/v3/smtp/email':
+                return types.SimpleNamespace(status=429)
+            return Accepted()
+        with patch.object(self.mail,'fetch',self.with_brevo_credits(send)):
+            asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+        self.assertEqual([url for url,_ in calls],['https://api.brevo.com/v3/smtp/email',self.env.AG_MAIL_URL])
+        primary=json.loads(calls[0][1]['body'])
+        backup=json.loads(json.loads(calls[1][1]['body'])['payload'])
+        self.assertEqual(primary['to'],[{'email':backup['to']}])
+        self.assertEqual(backup['otp'],'012345')
+        self.assertIn(backup['otp'],primary['textContent'])
+
+    def test_brevo_exhausted_credits_skip_mail_post(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        request=Request({'type':'http','env':self.env});calls=[]
+        class Exhausted:
+            status=200
+            async def json(self):return {'plan':[{'type':'free','creditsType':'sendLimit','credits':0},{'type':'sms','creditsType':'sendLimit','credits':100}]}
+        class Accepted:
+            status=200
+            async def json(self):return {'ok':True}
+        async def send(url,**options):
+            calls.append((url,options))
+            if url=='https://api.brevo.com/v3/account':return Exhausted()
+            if url==self.env.AG_MAIL_URL:return Accepted()
+            raise AssertionError('No Brevo mail POST or third provider expected')
+        with patch.object(self.mail,'fetch',send):
+            asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+        self.assertEqual([url for url,_ in calls],['https://api.brevo.com/v3/account',self.env.AG_MAIL_URL])
+        self.assertEqual(calls[0][1]['method'],'GET')
+        self.assertEqual(calls[0][1]['redirect'],'error')
+        self.assertEqual(calls[0][1]['headers']['api-key'],self.env.BREVO_API_KEY)
+        backup=json.loads(json.loads(calls[1][1]['body'])['payload'])
+        self.assertEqual((backup['to'],backup['otp']),('test@etu.sorbonne-universite.fr','012345'))
+
+    def test_brevo_positive_credits_allow_mail_post_and_skip_fallbacks(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        request=Request({'type':'http','env':self.env});calls=[]
+        class Available:
+            status=200
+            async def json(self):return {'plan':[{'type':'free','creditsType':'sendLimit','credits':0},{'type':'payAsYouGo','creditsType':'sendLimit','credits':7}]}
+        async def send(url,**options):
+            calls.append((url,options))
+            if url=='https://api.brevo.com/v3/account':return Available()
+            if url=='https://api.brevo.com/v3/smtp/email':return types.SimpleNamespace(status=201)
+            raise AssertionError('No fallback expected')
+        with patch.object(self.mail,'fetch',send):
+            asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+        self.assertEqual([(url,options['method']) for url,options in calls],[('https://api.brevo.com/v3/account','GET'),('https://api.brevo.com/v3/smtp/email','POST')])
+
+    def test_brevo_account_failure_can_skip_to_gmail_before_any_mail_post(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        request=Request({'type':'http','env':self.env})
+        for error in ('timeout','network','http','json','empty','sms','unknown','credits'):
+            with self.subTest(error=error):
+                calls=[]
+                class Broken:
+                    status=403 if error=='http' else 200
+                    async def json(self):
+                        if error=='empty':return {'plan':[]}
+                        if error=='sms':return {'plan':[{'type':'sms','creditsType':'sendLimit','credits':100}]}
+                        if error=='unknown':return {'plan':[{'creditsType':'other','credits':100}]}
+                        if error=='credits':return {'plan':[{'creditsType':'sendLimit','credits':'100'}]}
+                        raise ValueError('test@etu.sorbonne-universite.fr 012345 '+self_key)
+                self_key=self.env.BREVO_API_KEY
+                class Accepted:
+                    status=200
+                    async def json(self):return {'ok':True}
+                async def send(url,**options):
+                    calls.append(url)
+                    if url=='https://api.brevo.com/v3/account':
+                        if error=='timeout':raise TimeoutError('Ambiguous account query')
+                        if error=='network':raise OSError('Account unavailable')
+                        return Broken()
+                    if url==self.env.AG_MAIL_URL:return Accepted()
+                    raise AssertionError('No Brevo mail POST expected')
+                with patch.object(self.mail,'fetch',send),self.assertLogs('agemocratie.mail',level='WARNING') as logs:
+                    asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+                self.assertEqual(calls,['https://api.brevo.com/v3/account',self.env.AG_MAIL_URL])
+                for value in ('test@etu.sorbonne-universite.fr','012345',self_key):
+                    self.assertNotIn(value,' '.join(logs.output))
+
+    def test_invalid_brevo_configuration_never_queries_account(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        self.env.BREVO_API_KEY='invalid'
+        request=Request({'type':'http','env':self.env})
+        async def forbidden(*args,**kwargs):raise AssertionError('No account query before configuration validation')
+        with patch.object(self.mail,'fetch',forbidden):
+            with self.assertRaises(RuntimeError):
+                asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+
+    def test_all_three_providers_reject_without_repeating_attempts_or_logging_secrets(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        request=Request({'type':'http','env':self.env});calls=[]
+        class Rejected:
+            status=200
+            async def json(self):return {'ok':False,'error':'test@etu.sorbonne-universite.fr 012345 '+self_key}
+        self_key=self.env.AG_MAIL_SECRET
+        async def send(url,**options):
+            calls.append(url)
+            if url=='https://api.brevo.com/v3/smtp/email':
+                return types.SimpleNamespace(status=429)
+            return Rejected()
+        with patch.object(self.mail,'fetch',self.with_brevo_credits(send)),self.assertLogs('agemocratie.mail',level='WARNING') as logs:
+            with self.assertRaises(self.mail.MailProviderRejected):
+                asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+        self.assertEqual(calls,['https://api.brevo.com/v3/smtp/email',self.env.AG_MAIL_URL,self.env.AG_MAIL_BACKUP_URL])
+        text=' '.join(logs.output)
+        self.assertIn('mail_provider_fallback:brevo_to_gmail',text)
+        for value in ('test@etu.sorbonne-universite.fr','012345',self_key,self.env.BREVO_API_KEY,self.env.AG_MAIL_BACKUP_SECRET):
+            self.assertNotIn(value,text)
+
+    def test_timeout_and_network_failure_do_not_use_fallback(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        request=Request({'type':'http','env':self.env})
+        for error in (TimeoutError,OSError):
+            with self.subTest(error=error.__name__):
+                calls=[]
+                async def failed(url,**options):
+                    calls.append(url)
+                    raise error('Ambiguous delivery')
+                with patch.object(self.mail,'fetch',self.with_brevo_credits(failed)):
+                    with self.assertRaises(error):
+                        asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+                self.assertEqual(calls,['https://api.brevo.com/v3/smtp/email'])
+
+    def test_brevo_ambiguous_status_does_not_use_fallback(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        request=Request({'type':'http','env':self.env})
+        for status in (200,204,408,409,503):
+            with self.subTest(status=status):
+                calls=[]
+                async def send(url,**options):
+                    calls.append(url)
+                    return types.SimpleNamespace(status=status)
+                with patch.object(self.mail,'fetch',self.with_brevo_credits(send)):
+                    with self.assertRaises(RuntimeError) as raised:
+                        asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+                self.assertNotIsInstance(raised.exception,self.mail.MailProviderRejected)
+                self.assertEqual(calls,['https://api.brevo.com/v3/smtp/email'])
+
+    def test_brevo_already_processed_does_not_use_fallback(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        request=Request({'type':'http','env':self.env})
+        for code,message in (('duplicate_parameter',''),('duplicate_request',''),('unknown','Request already processed')):
+            with self.subTest(code=code):
+                calls=[]
+                class Duplicate:
+                    status=400
+                    async def json(self):return {'code':code,'message':message+' test@etu.sorbonne-universite.fr 012345 '+self_key}
+                self_key=self.env.BREVO_API_KEY
+                async def send(url,**options):
+                    calls.append(url)
+                    return Duplicate()
+                with patch.object(self.mail,'fetch',self.with_brevo_credits(send)),self.assertLogs('agemocratie.mail',level='WARNING') as logs:
+                    with self.assertRaises(RuntimeError) as raised:
+                        asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+                self.assertNotIsInstance(raised.exception,self.mail.MailProviderRejected)
+                self.assertEqual(calls,['https://api.brevo.com/v3/smtp/email'])
+                for value in ('test@etu.sorbonne-universite.fr','012345',self_key):
+                    self.assertNotIn(value,' '.join(logs.output))
+
+    def test_brevo_202_acceptance_does_not_use_fallback(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        request=Request({'type':'http','env':self.env});calls=[]
+        async def send(url,**options):
+            calls.append(url)
+            return types.SimpleNamespace(status=202)
+        with patch.object(self.mail,'fetch',self.with_brevo_credits(send)):
+            asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+        self.assertEqual(calls,['https://api.brevo.com/v3/smtp/email'])
+
+    def test_invalid_fallback_configuration_sends_nothing(self):
+        from starlette.requests import Request
+        request=Request({'type':'http','env':self.env})
+        async def forbidden(*args,**kwargs):raise AssertionError('No request before configuration')
+        for provider in ('brevo','unknown','gmail,gmail','gmail,none','gmail,','none,gmail'):
+            with self.subTest(provider=provider):
+                self.env.AG_MAIL_FALLBACK_PROVIDERS=provider
+                with patch.object(self.mail,'fetch',forbidden):
+                    with self.assertRaises(RuntimeError):
+                        asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+
+    def test_same_gmail_url_is_refused_before_any_send(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        self.env.AG_MAIL_BACKUP_URL=self.env.AG_MAIL_URL
+        request=Request({'type':'http','env':self.env})
+        async def forbidden(*args,**kwargs):raise AssertionError('No request before configuration')
+        with patch.object(self.mail,'fetch',forbidden):
+            with self.assertRaises(RuntimeError):
+                asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+
+    def test_timeout_and_network_failure_of_second_provider_stop_before_third(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        request=Request({'type':'http','env':self.env})
+        for error in (TimeoutError,OSError):
+            with self.subTest(error=error.__name__):
+                calls=[]
+                async def failed(url,**options):
+                    calls.append(url)
+                    if url=='https://api.brevo.com/v3/smtp/email':
+                        return types.SimpleNamespace(status=429)
+                    raise error('Ambiguous delivery')
+                with patch.object(self.mail,'fetch',self.with_brevo_credits(failed)):
+                    with self.assertRaises(error):
+                        asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+                self.assertEqual(calls,['https://api.brevo.com/v3/smtp/email',self.env.AG_MAIL_URL])
+
+    def test_third_provider_keeps_one_otp_and_challenge_until_generation(self):
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup';calls=[]
+        class Rejected:
+            status=200
+            async def json(self):return {'ok':False}
+        class Accepted:
+            status=200
+            async def json(self):return {'ok':True}
+        async def send(url,**options):
+            calls.append((url,options))
+            if url=='https://api.brevo.com/v3/smtp/email':return types.SimpleNamespace(status=429)
+            if url==self.env.AG_MAIL_URL:return Rejected()
+            return Accepted()
+        with patch.object(self.mail,'fetch',self.with_brevo_credits(send)),patch.object(self.mail,'envoyer_verification',self.sender_patch.temp_original):
+            result=self.send()
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertEqual([url for url,_ in calls],['https://api.brevo.com/v3/smtp/email',self.env.AG_MAIL_URL,self.env.AG_MAIL_BACKUP_URL])
+        messages=[]
+        for (_,options),key in zip(calls[1:],(self.env.AG_MAIL_SECRET,self.env.AG_MAIL_BACKUP_SECRET)):
+            envelope=json.loads(options['body'])
+            self.assertEqual(envelope['signature'],hmac.new(key.encode(),envelope['payload'].encode(),hashlib.sha256).hexdigest())
+            messages.append(json.loads(envelope['payload']))
+        self.assertEqual(messages[0]['to'],messages[1]['to'])
+        self.assertEqual(messages[0]['otp'],messages[1]['otp'])
+        primary=json.loads(calls[0][1]['body'])
+        self.assertEqual(primary['to'],[{'email':messages[1]['to']}])
+        self.assertIn(messages[1]['otp'],primary['textContent'])
+        db=self.db.connect()
+        self.assertEqual(db.execute('SELECT count(*) FROM ag_mail_verifications').fetchone()[0],1)
+        self.assertEqual(db.execute('SELECT count(*) FROM ag_codes').fetchone()[0],0)
+        db.close()
+        token=self.token()
+        result=self.client.post('/ag/1/email/verify',data={'csrf_token':token,'otp':messages[1]['otp']})
+        self.assertEqual(result.status_code,200,result.text)
+        result=self.client.post('/ag/1/email/generate',data={'csrf_token':token})
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertRegex(result.text,r'<strong>[0-9]{12}</strong>')
+        db=self.db.connect()
+        self.assertEqual(db.execute('SELECT count(*) FROM ag_codes').fetchone()[0],1)
+        self.assertEqual(db.execute('SELECT count(*) FROM ag_mail_verifications').fetchone()[0],0)
+        db.close()
+
     def test_brevo_requires_privacy_acknowledgement(self):
         from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail'
         request=Request({'type':'http','env':self.env});self.env.BREVO_PRIVACY_CONFIRMED='0'
         async def forbidden(*args,**kwargs):raise AssertionError('No request before configuration')
         with patch.object(self.mail,'fetch',forbidden):
@@ -311,13 +598,47 @@ class MailTests(unittest.TestCase):
                 status=200
                 async def json(self):return {'ok':True}
             return Reply()
-        with patch.object(self.mail,'fetch',capture):
+        with patch.object(self.mail,'fetch',self.with_brevo_credits(capture)):
             asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
         self.assertEqual(calls[0][0],self.env.AG_MAIL_URL)
         envelope=json.loads(calls[0][1]['body'])
         expected=hmac.new(self.env.AG_MAIL_SECRET.encode(),envelope['payload'].encode(),hashlib.sha256).hexdigest()
         self.assertEqual(envelope['signature'],expected)
         self.assertEqual(set(json.loads(envelope['payload'])),{'to','otp','timestamp','id'})
+
+    def test_gmail_explicit_rejection_can_use_brevo(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_PROVIDER='gmail';self.env.AG_MAIL_FALLBACK_PROVIDERS='brevo'
+        request=Request({'type':'http','env':self.env});calls=[]
+        class Rejected:
+            status=200
+            async def json(self):return {'ok':False}
+        async def send(url,**options):
+            calls.append(url)
+            if url==self.env.AG_MAIL_URL:return Rejected()
+            return types.SimpleNamespace(status=201)
+        with patch.object(self.mail,'fetch',self.with_brevo_credits(send)):
+            asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+        self.assertEqual(calls,[self.env.AG_MAIL_URL,'https://api.brevo.com/v3/smtp/email'])
+
+    def test_gmail_ambiguous_response_does_not_use_fallback(self):
+        from starlette.requests import Request
+        self.env.AG_MAIL_FALLBACK_PROVIDERS='gmail,gmail_backup'
+        request=Request({'type':'http','env':self.env})
+        for status,data in ((200,{}),(200,{'ok':None}),(503,{'ok':False})):
+            with self.subTest(status=status,data=data):
+                calls=[]
+                class Ambiguous:
+                    async def json(self):return data
+                response=Ambiguous();response.status=status
+                async def send(url,**options):
+                    calls.append(url)
+                    if url=='https://api.brevo.com/v3/smtp/email':return types.SimpleNamespace(status=429)
+                    return response
+                with patch.object(self.mail,'fetch',self.with_brevo_credits(send)):
+                    with self.assertRaises(RuntimeError):
+                        asyncio.run(self.sender_patch.temp_original(vars(self.worker),request,to='test@etu.sorbonne-universite.fr',otp='012345'))
+                self.assertEqual(calls,['https://api.brevo.com/v3/smtp/email',self.env.AG_MAIL_URL])
 
     def test_pas_de_lien_enregistre_entre_mail_code_et_bulletin(self):
         email='private@etu.sorbonne-universite.fr'

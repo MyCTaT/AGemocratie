@@ -26,26 +26,49 @@ def adresse_universitaire(value):
     return value
 
 
-def _binding(core, request, name):
+class MailProviderRejected(RuntimeError):
+    pass
+
+
+def _binding(core, request, name, *, default=None):
     for env in (request.scope.get('env'), core['cloudflare_env']):
         value = getattr(env, name, None) if env is not None else None
         if hasattr(value, 'to_py'):
             value = value.to_py()
         if isinstance(value, str) and value:
             return value
+    if default is not None:
+        return default
     logger.warning('mail_binding_missing:%s', name)
     raise RuntimeError('Configuration mail manquante')
 
 
 async def envoyer_verification(core, request, *, to, otp):
-    """Fournisseur explicite ; jamais de repli automatique vers un autre circuit."""
     if not isinstance(otp,str) or not re.fullmatch('[0-9]{6}',otp):
         raise ValueError('Seul un code de vérification de six chiffres est autorisé')
     adresse_universitaire(to)
-    try:provider=_binding(core,request,'AG_MAIL_PROVIDER')
-    except RuntimeError:provider='gmail'
-    if provider=='gmail':
-        url=_binding(core,request,'AG_MAIL_URL');key=_binding(core,request,'AG_MAIL_SECRET')
+    provider=_binding(core,request,'AG_MAIL_PROVIDER',default='gmail')
+    fallbacks=_binding(core,request,'AG_MAIL_FALLBACK_PROVIDERS',default='none').strip()
+    providers=[provider]+([] if fallbacks=='none' else [value.strip() for value in fallbacks.split(',')])
+    if any(value not in {'gmail','gmail_backup','brevo'} for value in providers) or len(set(providers))!=len(providers):
+        raise RuntimeError('Fournisseur mail invalide')
+    if 'gmail' in providers and 'gmail_backup' in providers:
+        if _binding(core,request,'AG_MAIL_URL')==_binding(core,request,'AG_MAIL_BACKUP_URL'):
+            raise RuntimeError('Relais Gmail distincts requis')
+    for index,provider in enumerate(providers):
+        try:
+            await _envoyer_fournisseur(core,request,provider,to=to,otp=otp,check_quota=len(providers)>1)
+            return
+        except MailProviderRejected:
+            if index==len(providers)-1:
+                raise
+            logger.warning('mail_provider_fallback:%s_to_%s',provider,providers[index+1])
+
+
+async def _envoyer_fournisseur(core, request, provider, *, to, otp, check_quota=False):
+    if provider in {'gmail','gmail_backup'}:
+        prefix='AG_MAIL_BACKUP' if provider=='gmail_backup' else 'AG_MAIL'
+        url=_binding(core,request,prefix+'_URL');key=_binding(core,request,prefix+'_SECRET')
         if not re.fullmatch(r'https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec',url) or len(key)<32:
             raise RuntimeError('Configuration Gmail invalide')
         payload=json.dumps({'to':to,'otp':otp,'timestamp':int(time.time()),'id':secrets.token_hex(24)},separators=(',',':'))
@@ -55,28 +78,68 @@ async def envoyer_verification(core, request, *, to, otp):
                 body=json.dumps({'payload':payload,'signature':signature}))
             data=await response.json()
             if hasattr(data,'to_py'):data=data.to_py()
+            if response.status==200 and dict(data).get('ok') is False:
+                logger.warning('%s_send_failed:http=%s',provider,response.status)
+                raise MailProviderRejected('Envoi Gmail refusé')
             if response.status!=200 or dict(data).get('ok') is not True:raise RuntimeError('Envoi Gmail indisponible')
         await asyncio.wait_for(send_gmail(),timeout=25)
         return
     if provider!='brevo':raise RuntimeError('Fournisseur mail invalide')
     settings={name:_binding(core,request,name) for name in BREVO_KEYS}
     body=brevo_payload(settings,to,otp)
+    if check_quota:
+        async def account():
+            response=await fetch('https://api.brevo.com/v3/account',method='GET',redirect='error',
+                headers={'accept':'application/json','api-key':settings['BREVO_API_KEY']})
+            if response.status!=200:
+                logger.warning('brevo_account_check_failed:http=%s',response.status)
+                raise MailProviderRejected('Contrôle Brevo indisponible')
+            data=await response.json()
+            if hasattr(data,'to_py'):data=data.to_py()
+            plans=dict(data)['plan']
+            if not isinstance(plans,list):
+                raise ValueError('Plans Brevo invalides')
+            balances=[]
+            for plan in plans:
+                if plan.get('type')!='sms' and plan.get('creditsType')=='sendLimit':
+                    credits=plan.get('credits')
+                    if not isinstance(credits,(int,float)) or isinstance(credits,bool):
+                        raise ValueError('Crédits Brevo invalides')
+                    balances.append(credits)
+            if not balances:
+                raise ValueError('Quota mail Brevo indisponible')
+            if not any(credits>0 for credits in balances):
+                logger.warning('brevo_quota_exhausted')
+                raise MailProviderRejected('Quota Brevo épuisé')
+        try:
+            await asyncio.wait_for(account(),timeout=25)
+        except MailProviderRejected:
+            raise
+        except Exception as error:
+            logger.warning('brevo_account_check_failed:%s',type(error).__name__)
+            raise MailProviderRejected('Contrôle Brevo indisponible') from None
     async def send():
         response=await fetch(BREVO_ENDPOINT,method='POST',redirect='error',
             headers={'content-type':'application/json','accept':'application/json','api-key':settings['BREVO_API_KEY']},
             body=json.dumps(body,ensure_ascii=False,separators=(',',':')))
 
-        if response.status!=201:
+        if response.status not in {201,202}:
             code='unknown'
+            already_processed=False
             try:
                 data=await response.json()
                 if hasattr(data,'to_py'):data=data.to_py()
                 candidate=dict(data).get('code')
-                if candidate in {'invalid_parameter','missing_parameter','unauthorized','account_not_found','permission_denied','not_enough_credits','duplicate_parameter','method_not_allowed','out_of_range'}:code=candidate
+                if candidate in {'invalid_parameter','missing_parameter','unauthorized','account_not_found','permission_denied','not_enough_credits','duplicate_parameter','duplicate_request','method_not_allowed','out_of_range'}:code=candidate
+                message=dict(data).get('message')
+                already_processed=candidate in {'duplicate_parameter','duplicate_request'} or (
+                    isinstance(message,str) and re.search(r'already (?:been )?processed',message,re.I) is not None)
             except Exception:
                 pass
             logger.warning('brevo_send_failed:http=%s code=%s',response.status,code)
-            raise RuntimeError('Envoi Brevo indisponible')
+            if not already_processed and response.status in {400,401,402,403,404,405,413,415,422,429}:
+                raise MailProviderRejected('Envoi Brevo refusé')
+            raise RuntimeError('Résultat de l’envoi Brevo incertain')
     await asyncio.wait_for(send(), timeout=25)
 
 

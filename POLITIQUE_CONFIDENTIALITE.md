@@ -26,7 +26,7 @@ Les données sont pseudonymisées. Les informations de vérification, les codes 
 
 Achille Thibon-Soula est seul à disposer des accès administrateur du site et des comptes d’exploitation déclarés.
 
-Cloudflare fournit l’hébergement du site et la base de données D1. Brevo assure l’envoi des mails de vérification et reçoit pour cela l’adresse universitaire et le code temporaire de vérification. Le code personnel d’AG ne lui est pas transmis. Google fournit la messagerie de contact et a assuré les anciens envois de vérification via le relais Gmail. Ces prestataires peuvent traiter des données dans différents pays.
+Cloudflare fournit l’hébergement du site et la base de données D1. Brevo assure l’envoi des mails de vérification. Google fournit la messagerie de contact et un relais Gmail de secours pour ces envois. Le prestataire utilisé reçoit l’adresse universitaire et le code temporaire de vérification ; le code personnel d’AG ne lui est pas transmis. Ces prestataires peuvent traiter des données dans différents pays.
 
 Informations des prestataires :
 
@@ -46,7 +46,7 @@ Les sauvegardes et copies techniques suivent les mécanismes des prestataires. D
 
 Pour les nouveaux envois par Brevo, les aperçus du contenu des mails ne sont pas conservés. Les journaux transactionnels, comprenant notamment le destinataire, la date et les événements de livraison, sont conservés un mois pour tous les expéditeurs du compte. Leur suppression automatique peut prendre jusqu’à vingt-quatre heures après cette échéance.
 
-Pour les anciens envois effectués par le relais Gmail, le nettoyage automatique concerne les copies marquées par ce mécanisme, avec reprise en cas d’échec temporaire. Les copies présentes avant son activation sont conservées. La suppression d’une copie dans le compte expéditeur ne rappelle pas le message reçu par l’étudiant et ne supprime pas les métadonnées du service de messagerie.
+Pour les envois effectués par le relais Gmail, le nettoyage automatique concerne les copies marquées par ce mécanisme, avec reprise en cas d’échec temporaire. Les copies présentes avant son activation sont conservées. La suppression d’une copie dans le compte expéditeur ne rappelle pas le message reçu par l’étudiant et ne supprime pas les métadonnées du service de messagerie.
 
 ## Cookies
 

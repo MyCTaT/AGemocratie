@@ -1,5 +1,15 @@
 # Version finale Cloudflare
 
+## Configuration mail du 6 décembre 2026
+
+La configuration courante remplace les choix de fournisseur décrits dans l’historique ci-dessous : `AG_MAIL_PROVIDER=brevo`, avec `AG_MAIL_FALLBACK_PROVIDERS=gmail_backup`. Brevo est prioritaire ; le relais Google existant (`agemocratie@gmail.com`) sert de secours. Le relais du nouveau compte (`agemocratie1@gmail.com`) reste désactivé tant que son autorisation Gmail et son contrôle signé ne réussissent pas. Après cette validation, sélectionner `AG_MAIL_FALLBACK_PROVIDERS=gmail,gmail_backup` pour l’insérer avant l’ancien compte.
+
+Le fournisseur `gmail` utilise les secrets `AG_MAIL_URL` et `AG_MAIL_SECRET`. Le fournisseur `gmail_backup` utilise `AG_MAIL_BACKUP_URL` et `AG_MAIL_BACKUP_SECRET`. Chaque compte doit avoir son propre projet Apps Script, son propre secret, son autorisation Gmail et son déclencheur de nettoyage. Ne mettre aucune de ces valeurs dans Git. Avant d’activer le nouveau compte, remplacer les secrets du fournisseur `gmail` par ceux de ce compte ; les secrets de `gmail_backup` restent ceux de l’ancien compte.
+
+La chaîne conserve le même destinataire et le même OTP. Elle s’arrête dès qu’un fournisseur accepte l’envoi. Un refus explicite permet de passer au suivant ; un délai dépassé ou une réponse ambiguë après une tentative d’envoi ne déclenche pas d’autre envoi automatique. Le relais Google confirme un mail envoyé même si le nettoyage de sa copie doit être repris.
+
+Avec un secours configuré, le Worker consulte les crédits Brevo avant de soumettre un mail. Si le quota est épuisé ou ne peut pas être vérifié, il passe au secours avant toute soumission à Brevo. Cette lecture n’est pas une réservation : des demandes simultanées ou des envois hors du site peuvent encore épuiser le dernier crédit entre le contrôle et l’envoi. L’API de consultation du compte a aussi ses propres limites. Un message accepté par Brevo peut être retardé ; l’acceptation ne garantit pas sa livraison immédiate. Le relais de secours ne corrige pas une interruption d’exécution du Worker par Cloudflare.
+
 > **État du 22 novembre 2026 : préparation, pas de conformité globale déclarée.** Les protections techniques sont vérifiées, mais l’anonymat contre l’exploitant n’est pas garanti. Lire la documentation priv?e d?exploitation pour les blocages concernant les consultations sensibles, les contrats et les copies fournisseurs avant toute utilisation réelle.
 
 Le dossier `cloudflare/` contient la version de production. Aucun mode simulation n'est activé par son point d'entrée `worker.py`. L'interface, les styles et le vote sont ceux du site original ; les changements portent sur la vérification universitaire et la délivrance du code personnel.
