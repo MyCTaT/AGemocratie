@@ -354,28 +354,28 @@ def _entier_formulaire(valeur, nom):
         raise HTTPException(400, detail=f"{nom} invalide")
     return nombre
 
+def _date_formulaire(valeur):
+    texte = str(valeur or "").strip()
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}", texte):
+        raise ValueError("Date invalide")
+    date = datetime.strptime(texte, "%Y-%m-%dT%H:%M")
+    first = date.replace(tzinfo=PARIS, fold=0)
+    second = date.replace(tzinfo=PARIS, fold=1)
+    utc_first = first.astimezone(timezone.utc)
+    utc_second = second.astimezone(timezone.utc)
+    valid_first = utc_first.astimezone(PARIS).replace(tzinfo=None) == date
+    valid_second = utc_second.astimezone(PARIS).replace(tzinfo=None) == date
+    if not valid_first and not valid_second:
+        raise ValueError("Heure inexistante")
+    if valid_first and valid_second and first.utcoffset() != second.utcoffset():
+        raise ValueError("Heure ambiguë")
+    return utc_first if valid_first else utc_second
+
+
 def _horaires(formulaire):
     try:
-        raw_start=str(formulaire.get("starts_at", "") or "").strip()
-        raw_end=str(formulaire.get("ends_at", "") or "").strip()
-        pattern=r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
-        if not re.fullmatch(pattern,raw_start) or not re.fullmatch(pattern,raw_end):
-            return None
-        a=datetime.strptime(raw_start,"%Y-%m-%dT%H:%M")
-        b=datetime.strptime(raw_end,"%Y-%m-%dT%H:%M")
-        def date(value):
-            first=value.replace(tzinfo=PARIS,fold=0)
-            second=value.replace(tzinfo=PARIS,fold=1)
-            utc_first=first.astimezone(timezone.utc)
-            utc_second=second.astimezone(timezone.utc)
-            valid_first=utc_first.astimezone(PARIS).replace(tzinfo=None)==value
-            valid_second=utc_second.astimezone(PARIS).replace(tzinfo=None)==value
-            if not valid_first and not valid_second:
-                raise ValueError("heure inexistante")
-            if valid_first and valid_second and first.utcoffset()!=second.utcoffset():
-                raise ValueError("heure ambigu?")
-            return utc_first if valid_first else utc_second
-        debut,fin=date(a),date(b)
+        debut = _date_formulaire(formulaire.get("starts_at"))
+        fin = _date_formulaire(formulaire.get("ends_at"))
         if debut>=fin or fin<=datetime.now(timezone.utc):
             return None
         def iso(value):
@@ -646,7 +646,7 @@ async def quitter_ag(requete: Request, id_ag: Annotated[int, PathParam(ge=1, le=
 
 async def _resultats_proteges(requete, scrutin):
 
-    if not scrutin.get('ends_at') or int(time.time()) < scrutin['ends_at']:
+    if scrutin.get('phase') != 'ended':
         return None
     identifiant = scrutin['id']
     rows = _lignes(await _bdd(requete).prepare("""
@@ -1078,25 +1078,41 @@ async def changer_dates(requete: Request, id_sujet: Annotated[int, PathParam(ge=
         return refus
     form = await requete.form()
     _csrf_valide(requete, _secret(requete), form)
-    horaires = _horaires(form)
-    if not horaires:
-        raise HTTPException(400, detail="Dates invalides")
     poll = await _detail_scrutin(requete, id_sujet)
     _autoriser_gestion(compte, poll.get("created_by"))
-    if poll["phase"] in ("open", "ended"):
-        raise HTTPException(409, detail="Le calendrier ne peut plus ?tre modifi?")
-    debut, fin = horaires
+    if poll["phase"] == "ended":
+        raise HTTPException(409, detail="Un sujet terminé ou clôturé ne peut pas être rouvert")
     bdd = _bdd(requete)
-    resultats = await bdd.batch([
-        bdd.prepare("""UPDATE scrutins SET debut_utc=?,fin_utc=? WHERE id=? AND ferme_manuellement=0
+    if poll["phase"] == "open":
+        debut_affiche = _local_input(poll["starts_at"])
+        if str(form.get("starts_at", debut_affiche)).strip() != debut_affiche:
+            raise HTTPException(409, detail="Le début ne peut plus être modifié après l'ouverture")
+        try:
+            date_fin = _date_formulaire(form.get("ends_at"))
+            if date_fin <= datetime.now(timezone.utc) or date_fin.timestamp() <= poll["starts_at"]:
+                raise ValueError("Fin invalide")
+        except (ValueError, TypeError, OverflowError):
+            raise HTTPException(400, detail="La fin doit être une date valide dans le futur") from None
+        fin = date_fin.isoformat(timespec="seconds").replace("+00:00", "Z")
+        modification = bdd.prepare("""UPDATE scrutins SET fin_utc=? WHERE id=? AND ferme_manuellement=0
+            AND unixepoch(debut_utc)<=unixepoch('now') AND unixepoch(fin_utc)>unixepoch('now')
+            AND unixepoch(?)>unixepoch('now')""").bind(fin, id_sujet, fin)
+    else:
+        horaires = _horaires(form)
+        if not horaires:
+            raise HTTPException(400, detail="Dates invalides")
+        debut, fin = horaires
+        modification = bdd.prepare("""UPDATE scrutins SET debut_utc=?,fin_utc=? WHERE id=? AND ferme_manuellement=0
             AND (unixepoch(debut_utc)>unixepoch('now') OR unixepoch(debut_utc) IS NULL)
             AND unixepoch(fin_utc)>unixepoch('now')
-            AND NOT EXISTS (SELECT 1 FROM ag_emargements WHERE scrutin_id=scrutins.id)""").bind(debut,fin,id_sujet),
+            AND NOT EXISTS (SELECT 1 FROM ag_emargements WHERE scrutin_id=scrutins.id)""").bind(debut,fin,id_sujet)
+    resultats = await bdd.batch([
+        modification,
         bdd.prepare("""INSERT INTO journal_admin(admin_id,action,cible_type,cible_id)
             SELECT ?,'schedule_poll','poll',? WHERE changes()=1""").bind(int(compte["id"]),str(id_sujet)),
     ])
     if int(resultats[0].meta.changes) != 1:
-        raise HTTPException(409, detail="Scrutin d?marr? ou d?j? vot?")
+        raise HTTPException(409, detail="Le sujet a changé ou ne permet plus cette modification")
     return _lien(f"/admin/polls/{id_sujet}?schedule_saved=1")
 
 

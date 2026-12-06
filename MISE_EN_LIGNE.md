@@ -1,10 +1,10 @@
 # Version finale Cloudflare
 
-## Configuration mail du 6 décembre 2026
+## Configuration mail du 7 décembre 2026
 
-La configuration courante remplace les choix de fournisseur décrits dans l’historique ci-dessous : `AG_MAIL_PROVIDER=brevo`, avec `AG_MAIL_FALLBACK_PROVIDERS=gmail_backup`. Brevo est prioritaire ; le relais Google existant (`agemocratie@gmail.com`) sert de secours. Le relais du nouveau compte (`agemocratie1@gmail.com`) reste désactivé tant que son autorisation Gmail et son contrôle signé ne réussissent pas. Après cette validation, sélectionner `AG_MAIL_FALLBACK_PROVIDERS=gmail,gmail_backup` pour l’insérer avant l’ancien compte.
+La configuration courante remplace les choix de fournisseur décrits dans l’historique ci-dessous : `AG_MAIL_PROVIDER=brevo`, avec `AG_MAIL_FALLBACK_PROVIDERS=gmail,gmail_backup`. Brevo est prioritaire, suivi du relais `agemocratie1@gmail.com`, puis de `agemocratie@gmail.com`. Les deux relais Google ont été autorisés et leurs contrôles signés ont réussi.
 
-Le fournisseur `gmail` utilise les secrets `AG_MAIL_URL` et `AG_MAIL_SECRET`. Le fournisseur `gmail_backup` utilise `AG_MAIL_BACKUP_URL` et `AG_MAIL_BACKUP_SECRET`. Chaque compte doit avoir son propre projet Apps Script, son propre secret, son autorisation Gmail et son déclencheur de nettoyage. Ne mettre aucune de ces valeurs dans Git. Avant d’activer le nouveau compte, remplacer les secrets du fournisseur `gmail` par ceux de ce compte ; les secrets de `gmail_backup` restent ceux de l’ancien compte.
+Le fournisseur `gmail` utilise les secrets `AG_MAIL_URL` et `AG_MAIL_SECRET` du compte `agemocratie1@gmail.com`. Le fournisseur `gmail_backup` utilise `AG_MAIL_BACKUP_URL` et `AG_MAIL_BACKUP_SECRET` du compte `agemocratie@gmail.com`. Chaque compte doit avoir son propre projet Apps Script, son propre secret, son autorisation Gmail et son déclencheur de nettoyage. Ne mettre aucune de ces valeurs dans Git. Les secrets sont conservés dans Cloudflare lors des déploiements.
 
 La chaîne conserve le même destinataire et le même OTP. Elle s’arrête dès qu’un fournisseur accepte l’envoi. Un refus explicite permet de passer au suivant ; un délai dépassé ou une réponse ambiguë après une tentative d’envoi ne déclenche pas d’autre envoi automatique. Le relais Google confirme un mail envoyé même si le nettoyage de sa copie doit être repris.
 
@@ -65,7 +65,9 @@ Validation de cette livraison : 31 tests Worker et tests du relais réussis ; d�
 
 Vérifier le cron toutes les cinq minutes : il retire les OTP et compteurs expirés, et convertit au plus cinq anciennes empreintes d’adresse par passage. Vérifier `SELECT count(*) FROM ag_mail_delivrances` jusqu’à zéro avant de considérer cette conversion achevée. Les empreintes nouvelles sont distinctes par AG. Cela ne supprime pas les sauvegardes historiques ni les corrélations temporelles.
 
-Les résultats publics et administrateur restent masqués jusqu’à la fin programmée, même si un sujet est fermé plus tôt. Ils restent aussi masqués si moins de six votes, moins de deux choix représentés ou un choix représenté par moins de trois votes. Ce seuil réduit des risques de déduction, sans garantir l’anonymat face aux observations extérieures ou à la collusion.
+Les résultats publics et administrateur deviennent disponibles dès la clôture manuelle ou la fin programmée. Ils restent masqués si moins de six votes, moins de deux choix représentés ou un choix représenté par moins de trois votes. Ce seuil réduit des risques de déduction, sans garantir l’anonymat face aux observations extérieures ou à la collusion.
+
+Un sujet encore ouvert permet de modifier sa date de fin, même après les premiers votes. Le début et les bulletins restent inchangés. La nouvelle fin doit rester dans le futur. Un sujet terminé ou clôturé manuellement ne peut pas être rouvert par cette modification.
 
 Le responsable (Achille Thibon-Soula), le contact et la conservation active de 30 jours sont renseignés dans la documentation priv?e d?exploitation. Finaliser la base légale, la condition pour les sujets politiques/syndicaux et les conditions des prestataires, puis rendre la notice validée disponible lors de la collecte. Aucun SSO autorisé n’est disponible : le système limite les codes par adresse universitaire, pas par personne physique.
 

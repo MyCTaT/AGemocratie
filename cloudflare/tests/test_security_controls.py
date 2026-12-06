@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import importlib.util
@@ -87,16 +88,67 @@ class SecurityTests(unittest.TestCase):
     def test_small_unanimous_and_small_cells_hidden(self):
         for counts in ([1,0],[4,0],[6,0],[4,1],[5,2],[0,0]):self.assertIsNone(protect_results([{'total':n} for n in counts]))
         self.assertIsNotNone(protect_results([{'total':3},{'total':3}]))
-    def test_early_closure_never_advances_results(self):
-        f=self.f;t=f.verified();r=f.client.post('/ag/1/email/generate',data={'csrf_token':t});code=re.search(r'<strong>([0-9]{12})</strong>',r.text)[1]
-        f.client.post('/ag/1/access',data={'csrf_token':t,'code':code})
-        f.client.post('/ag/1/vote/11',data={'csrf_token':t,'option_id':110})
-        db=f.db.connect();db.execute('UPDATE scrutins SET ferme_manuellement=1 WHERE id=11')
-        for n,choice in enumerate([110,110,111,111,111]):db.execute('INSERT INTO ag_bulletins(bulletin_id,scrutin_id,choix_id) VALUES (?,11,?)',(str(n),choice))
+    def test_manual_closure_publishes_results_for_admin_and_participant_without_changing_votes(self):
+        f=self.f;t=f.verified();r=f.client.post('/ag/1/email/generate',data={'csrf_token':t})
+        code=re.search(r'<strong>([0-9]{12})</strong>',r.text)[1]
+        self.assertEqual(f.client.post('/ag/1/access',data={'csrf_token':t,'code':code}).status_code,200)
+        db=f.db.connect()
+        for n,choice in enumerate([110,110,110,111,111,111]):
+            db.execute('INSERT INTO ag_bulletins(bulletin_id,scrutin_id,choix_id) VALUES (?,11,?)',(str(n),choice))
+        before=[tuple(row) for row in db.execute('SELECT * FROM ag_bulletins ORDER BY bulletin_id')]
+        end=db.execute('SELECT unixepoch(fin_utc) FROM scrutins WHERE id=11').fetchone()[0]
+        self.assertGreater(end,time.time());db.close()
+        page=f.client.get('/ag/1/vote/11')
+        self.assertNotIn('3 voix',page.text);self.assertIn('Enregistrer mon vote',page.text)
+        account={'id':1,'identifiant':'admin','role':'principal','auth_version':1}
+        with fixture.TestClient(f.worker.app,base_url='https://testserver',headers={'origin':'https://testserver'}) as admin:
+            admin.cookies.set(f.worker.SESSION,f.worker._creer_session(f.env.APP_SECRET_KEY.encode(),account))
+            page=admin.get('/admin/polls/11');self.assertEqual(page.status_code,200)
+            self.assertNotIn('3 voix',page.text)
+            token=re.search(r'name="csrf_token" value="([^"]+)"',page.text)[1]
+            closed=admin.post('/admin/polls/11/close',data={'csrf_token':token},follow_redirects=False)
+            self.assertEqual(closed.status_code,303,closed.text)
+            self.assertEqual(admin.get('/admin/polls/11').text.count('3 voix'),2)
+        page=f.client.get('/ag/1/vote/11')
+        self.assertEqual(page.status_code,200);self.assertEqual(page.text.count('3 voix'),2)
+        self.assertNotIn('Enregistrer mon vote',page.text)
+        refused=f.client.post('/ag/1/vote/11',data={'csrf_token':t,'option_id':110},follow_redirects=False)
+        self.assertEqual(refused.status_code,303);self.assertEqual(refused.headers['location'],'/ag/1?unavailable=1')
+        db=f.db.connect()
+        self.assertEqual([tuple(row) for row in db.execute('SELECT * FROM ag_bulletins ORDER BY bulletin_id')],before)
+        self.assertEqual(db.execute('SELECT count(*) FROM ag_emargements WHERE scrutin_id=11').fetchone()[0],0)
+        self.assertEqual(tuple(db.execute('SELECT ferme_manuellement,unixepoch(fin_utc) FROM scrutins WHERE id=11').fetchone()),(1,end))
         db.close()
-        r=f.client.get('/ag/1/vote/11');self.assertNotIn('3 voix',r.text);self.assertIn('Les résultats ne sont pas publiés',r.text)
-        db=f.db.connect();db.execute("UPDATE scrutins SET fin_utc=strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 second') WHERE id=11");db.close()
-        self.assertIn('3 voix',f.client.get('/ag/1/vote/11').text)
+
+    def test_manual_closure_keeps_small_results_hidden(self):
+        f=self.f;t=f.verified();r=f.client.post('/ag/1/email/generate',data={'csrf_token':t})
+        code=re.search(r'<strong>([0-9]{12})</strong>',r.text)[1]
+        f.client.post('/ag/1/access',data={'csrf_token':t,'code':code})
+        db=f.db.connect()
+        for n,choice in enumerate([110,110,110,111,111]):
+            db.execute('INSERT INTO ag_bulletins(bulletin_id,scrutin_id,choix_id) VALUES (?,11,?)',(str(n),choice))
+        db.close()
+        account={'id':1,'identifiant':'admin','role':'principal','auth_version':1}
+        with fixture.TestClient(f.worker.app,base_url='https://testserver',headers={'origin':'https://testserver'}) as admin:
+            admin.cookies.set(f.worker.SESSION,f.worker._creer_session(f.env.APP_SECRET_KEY.encode(),account))
+            page=admin.get('/admin/polls/11');token=re.search(r'name="csrf_token" value="([^"]+)"',page.text)[1]
+            self.assertEqual(admin.post('/admin/polls/11/close',data={'csrf_token':token},follow_redirects=False).status_code,303)
+            page=admin.get('/admin/polls/11')
+            self.assertIn('Résultats protégés',page.text)
+            self.assertNotIn('3 voix',page.text);self.assertNotIn('2 voix',page.text)
+        page=f.client.get('/ag/1/vote/11')
+        self.assertIn('Les résultats',page.text)
+        self.assertNotIn('3 voix',page.text);self.assertNotIn('2 voix',page.text)
+        db=f.db.connect();self.assertEqual(db.execute('SELECT count(*) FROM ag_bulletins WHERE scrutin_id=11').fetchone()[0],5);db.close()
+
+    def test_scheduled_end_publishes_results_without_manual_closure(self):
+        f=self.f;db=f.db.connect()
+        for n,choice in enumerate([110,110,110,111,111,111]):
+            db.execute('INSERT INTO ag_bulletins(bulletin_id,scrutin_id,choix_id) VALUES (?,11,?)',(str(n),choice))
+        db.execute("UPDATE scrutins SET fin_utc=strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 second') WHERE id=11")
+        db.close()
+        f=self.second_admin();page=f.client.get('/admin/polls/11')
+        self.assertEqual(page.status_code,200);self.assertEqual(page.text.count('3 voix'),2)
     def test_totp_rfc_vector(self):
         seed='GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
         self.assertEqual(totp_step(seed,'287082',59),1)
@@ -108,6 +160,115 @@ class SecurityTests(unittest.TestCase):
         row=dict(db.execute('SELECT * FROM administrateurs WHERE id=2').fetchone());db.close()
         f.client.cookies.set(f.worker.SESSION,f.worker._creer_session(f.env.APP_SECRET_KEY.encode(),row))
         return f
+
+    def voted_subject(self):
+        f=self.f;db=f.db.connect()
+        start=(datetime.now(timezone.utc)-timedelta(days=1)).replace(second=23,microsecond=0)
+        db.execute('UPDATE scrutins SET debut_utc=? WHERE id=11',(start.strftime('%Y-%m-%dT%H:%M:%SZ'),));db.close()
+        t=f.verified();page=f.client.post('/ag/1/email/generate',data={'csrf_token':t})
+        code=re.search(r'<strong>([0-9]{12})</strong>',page.text)[1]
+        self.assertEqual(f.client.post('/ag/1/access',data={'csrf_token':t,'code':code}).status_code,200)
+        result=f.client.post('/ag/1/vote/11',data={'csrf_token':t,'option_id':110},follow_redirects=False)
+        self.assertEqual(result.status_code,303);self.assertEqual(result.headers['location'],'/ag/1?voted=1')
+        return f
+
+    def voting_data(self):
+        db=self.f.db.connect()
+        try:
+            return {table:sorted(tuple(row) for row in db.execute(f'SELECT * FROM {table}'))
+                    for table in ('ag_bulletins','ag_emargements','ag_codes','votes','codes_vote')}
+        finally:db.close()
+
+    def schedule_form(self,poll=11):
+        page=self.f.client.get(f'/admin/polls/{poll}')
+        self.assertEqual(page.status_code,200,page.text)
+        token=re.search(r'name="csrf_token" value="([^"]+)"',page.text)[1]
+        db=self.f.db.connect();start=db.execute('SELECT unixepoch(debut_utc) FROM scrutins WHERE id=?',(poll,)).fetchone()[0];db.close()
+        return {'csrf_token':token,'starts_at':self.f.worker._local_input(start)},page
+
+    def test_other_admin_can_extend_and_shorten_end_after_first_vote_without_changing_voting_data(self):
+        self.voted_subject();f=self.second_admin();before=self.voting_data()
+        form,page=self.schedule_form()
+        start_tag=re.search(r'<input[^>]*name="starts_at"[^>]*>',page.text)[0]
+        self.assertIn('readonly',start_tag)
+        db=f.db.connect();original_start=db.execute('SELECT debut_utc FROM scrutins WHERE id=11').fetchone()[0];db.close()
+        self.assertTrue(original_start.endswith(':23Z'))
+        now=datetime.now(timezone.utc)
+        for end in (now+timedelta(days=2),now+timedelta(hours=1)):
+            end=end.replace(second=0,microsecond=0)
+            form['ends_at']=f.worker._local_input(int(end.timestamp()))
+            result=f.client.post('/admin/polls/11/schedule',data=form,follow_redirects=False)
+            self.assertEqual(result.status_code,303,result.text)
+            db=f.db.connect()
+            self.assertEqual(tuple(db.execute('SELECT debut_utc,fin_utc FROM scrutins WHERE id=11').fetchone()),(original_start,end.strftime('%Y-%m-%dT%H:%M:%SZ')))
+            db.close();self.assertEqual(self.voting_data(),before)
+        db=f.db.connect()
+        self.assertEqual([row[0] for row in db.execute("SELECT admin_id FROM journal_admin WHERE action='schedule_poll' ORDER BY id")],[2,2]);db.close()
+        with fixture.TestClient(f.worker.app,base_url='https://testserver',headers={'origin':'https://testserver'}) as participant:
+            token=f.verified(email='another@etu.sorbonne-universite.fr',client=participant)
+            page=participant.post('/ag/1/email/generate',data={'csrf_token':token})
+            code=re.search(r'<strong>([0-9]{12})</strong>',page.text)[1]
+            self.assertEqual(participant.post('/ag/1/access',data={'csrf_token':token,'code':code}).status_code,200)
+            result=participant.post('/ag/1/vote/11',data={'csrf_token':token,'option_id':111},follow_redirects=False)
+            self.assertEqual(result.status_code,303);self.assertEqual(result.headers['location'],'/ag/1?voted=1')
+        after=self.voting_data()
+        self.assertEqual(len(after['ag_bulletins']),len(before['ag_bulletins'])+1)
+        self.assertEqual(len(after['ag_emargements']),len(before['ag_emargements'])+1)
+        self.assertTrue(set(before['ag_bulletins']).issubset(after['ag_bulletins']))
+
+    def test_open_schedule_rejects_changed_start_after_first_vote(self):
+        self.voted_subject();f=self.second_admin();before=self.voting_data();form,_=self.schedule_form()
+        db=f.db.connect();original=tuple(db.execute('SELECT debut_utc,fin_utc FROM scrutins WHERE id=11').fetchone());db.close()
+        start=f.worker._utc(original[0])+timedelta(minutes=1)
+        form.update(starts_at=f.worker._local_input(int(start.timestamp())),ends_at=f.worker._local_input(int(time.time()+7200)))
+        self.assertEqual(f.client.post('/admin/polls/11/schedule',data=form).status_code,409)
+        db=f.db.connect();self.assertEqual(tuple(db.execute('SELECT debut_utc,fin_utc FROM scrutins WHERE id=11').fetchone()),original);db.close()
+        self.assertEqual(self.voting_data(),before)
+
+    def test_open_schedule_rejects_invalid_end_and_missing_csrf(self):
+        self.voted_subject();f=self.second_admin();before=self.voting_data();form,_=self.schedule_form()
+        db=f.db.connect();original=tuple(db.execute('SELECT debut_utc,fin_utc FROM scrutins WHERE id=11').fetchone());db.close()
+        for value in ('','not-a-date','2026-02-30T12:00',f.worker._local_input(int(time.time()-3600))):
+            with self.subTest(end=value):
+                form['ends_at']=value
+                self.assertEqual(f.client.post('/admin/polls/11/schedule',data=form).status_code,400)
+        form['ends_at']=f.worker._local_input(int(time.time()+7200));form.pop('csrf_token')
+        self.assertEqual(f.client.post('/admin/polls/11/schedule',data=form).status_code,403)
+        db=f.db.connect();self.assertEqual(tuple(db.execute('SELECT debut_utc,fin_utc FROM scrutins WHERE id=11').fetchone()),original)
+        self.assertEqual(db.execute("SELECT count(*) FROM journal_admin WHERE action='schedule_poll'").fetchone()[0],0);db.close()
+        self.assertEqual(self.voting_data(),before)
+
+    def test_schedule_cannot_reopen_manual_or_naturally_ended_poll(self):
+        self.voted_subject();f=self.second_admin();before=self.voting_data();form,_=self.schedule_form()
+        self.assertEqual(f.client.post('/admin/polls/11/close',data={'csrf_token':form['csrf_token']},follow_redirects=False).status_code,303)
+        db=f.db.connect()
+        db.execute("UPDATE scrutins SET fin_utc=strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 second') WHERE id=12")
+        old={row[0]:tuple(row[1:]) for row in db.execute('SELECT id,debut_utc,fin_utc,ferme_manuellement FROM scrutins WHERE id IN (11,12)')};db.close()
+        for poll in (11,12):
+            with self.subTest(poll=poll):
+                form,page=self.schedule_form(poll)
+                self.assertNotIn(f'action="/admin/polls/{poll}/schedule"',page.text)
+                form['ends_at']=f.worker._local_input(int(time.time()+7200))
+                self.assertEqual(f.client.post(f'/admin/polls/{poll}/schedule',data=form).status_code,409)
+        db=f.db.connect()
+        self.assertEqual({row[0]:tuple(row[1:]) for row in db.execute('SELECT id,debut_utc,fin_utc,ferme_manuellement FROM scrutins WHERE id IN (11,12)')},old)
+        self.assertEqual(db.execute("SELECT count(*) FROM journal_admin WHERE action='schedule_poll'").fetchone()[0],0);db.close()
+        self.assertEqual(self.voting_data(),before)
+
+    def test_upcoming_schedule_keeps_start_and_end_editable(self):
+        f=self.second_admin();now=datetime.now(timezone.utc).replace(second=0,microsecond=0)
+        db=f.db.connect()
+        db.execute('UPDATE scrutins SET debut_utc=?,fin_utc=? WHERE id=11',((now+timedelta(days=1)).strftime('%Y-%m-%dT%H:%M:%SZ'),(now+timedelta(days=2)).strftime('%Y-%m-%dT%H:%M:%SZ')));db.close()
+        before=self.voting_data();form,page=self.schedule_form()
+        self.assertNotIn('readonly',re.search(r'<input[^>]*name="starts_at"[^>]*>',page.text)[0])
+        start=now+timedelta(days=2);end=now+timedelta(days=3)
+        form.update(starts_at=f.worker._local_input(int(start.timestamp())),ends_at=f.worker._local_input(int(end.timestamp())))
+        result=f.client.post('/admin/polls/11/schedule',data=form,follow_redirects=False)
+        self.assertEqual(result.status_code,303,result.text)
+        db=f.db.connect()
+        self.assertEqual(tuple(db.execute('SELECT debut_utc,fin_utc FROM scrutins WHERE id=11').fetchone()),(start.strftime('%Y-%m-%dT%H:%M:%SZ'),end.strftime('%Y-%m-%dT%H:%M:%SZ')))
+        self.assertEqual(db.execute("SELECT admin_id FROM journal_admin WHERE action='schedule_poll'").fetchone()[0],2);db.close()
+        self.assertEqual(self.voting_data(),before)
 
     def test_other_admin_can_read_ag_and_subject(self):
         f=self.second_admin()

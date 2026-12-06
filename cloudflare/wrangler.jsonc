@@ -22,7 +22,7 @@
   },
   "vars": {
     "AG_MAIL_PROVIDER": "brevo",
-    "AG_MAIL_FALLBACK_PROVIDERS": "gmail_backup"
+    "AG_MAIL_FALLBACK_PROVIDERS": "gmail,gmail_backup"
   },
   "d1_databases": [
     {
