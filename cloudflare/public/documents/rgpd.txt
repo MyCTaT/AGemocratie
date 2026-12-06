@@ -1,6 +1,6 @@
 # Données personnelles — agemocratie.fr
 
-Version du 5 décembre 2026.
+Version du 6 décembre 2026.
 
 ## Responsable et contact
 
@@ -26,12 +26,13 @@ Les données sont pseudonymisées. Les informations de vérification, les codes 
 
 Achille Thibon-Soula est seul à disposer des accès administrateur du site et des comptes d’exploitation déclarés.
 
-Cloudflare fournit l’hébergement du site et la base de données D1. Google fournit le service d’envoi des codes de vérification et la messagerie de contact. Ces prestataires peuvent traiter des données dans différents pays.
+Cloudflare fournit l’hébergement du site et la base de données D1. Brevo assure l’envoi des mails de vérification et reçoit pour cela l’adresse universitaire et le code temporaire de vérification. Le code personnel d’AG ne lui est pas transmis. Google fournit la messagerie de contact et a assuré les anciens envois de vérification via le relais Gmail. Ces prestataires peuvent traiter des données dans différents pays.
 
 Informations des prestataires :
 
 - Cloudflare : https://www.cloudflare.com/cloudflare-customer-dpa/
 - Google : https://policies.google.com/privacy?hl=fr
+- Brevo : https://www.brevo.com/legal/privacypolicy/
 
 ## Conservation
 
@@ -43,7 +44,9 @@ La maintenance s’exécute toutes les cinq minutes, par lots de cinq AG. Le tra
 
 Les sauvegardes et copies techniques suivent les mécanismes des prestataires. D1 Time Travel conserve un historique de restauration de sept jours sur l’offre gratuite ou de trente jours sur l’offre payante. La suppression de la base active est distincte de l’expiration de cet historique. Les messages reçus dans la boîte universitaire restent sous le contrôle de leur destinataire.
 
-Les copies des nouveaux mails de vérification dans le compte expéditeur font l’objet d’un nettoyage automatique après l’envoi, avec reprise en cas d’échec temporaire. Elles peuvent être visibles pendant ce délai. Les copies présentes avant l’activation de ce mécanisme sont conservées. La suppression d’une copie dans le compte expéditeur ne rappelle pas le message reçu par l’étudiant et ne supprime pas les métadonnées du service de messagerie.
+Pour les nouveaux envois par Brevo, les aperçus du contenu des mails ne sont pas conservés. Les journaux transactionnels, comprenant notamment le destinataire, la date et les événements de livraison, sont conservés un mois pour tous les expéditeurs du compte. Leur suppression automatique peut prendre jusqu’à vingt-quatre heures après cette échéance.
+
+Pour les anciens envois effectués par le relais Gmail, le nettoyage automatique concerne les copies marquées par ce mécanisme, avec reprise en cas d’échec temporaire. Les copies présentes avant son activation sont conservées. La suppression d’une copie dans le compte expéditeur ne rappelle pas le message reçu par l’étudiant et ne supprime pas les métadonnées du service de messagerie.
 
 ## Cookies
 

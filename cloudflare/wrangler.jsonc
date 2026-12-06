@@ -14,7 +14,7 @@
       "AG_MAIL_SECRET"
     ]
   },
-  "vars": {"AG_MAIL_PROVIDER": "gmail"},
+  "vars": {"AG_MAIL_PROVIDER": "brevo"},
   "d1_databases": [
     {
       "binding": "DB",
